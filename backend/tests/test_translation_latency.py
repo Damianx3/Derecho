@@ -1,4 +1,5 @@
 import threading
+import time
 import unittest
 from unittest.mock import patch
 from fastapi.testclient import TestClient
@@ -30,7 +31,7 @@ class TranslationLatencyTests(unittest.TestCase):
     def test_expired_translation_cannot_play(self):
         speech_id=self.translated()
         text,language,_=api._translation_speech[speech_id]
-        api._translation_speech[speech_id]=(text,language,0)
+        api._translation_speech[speech_id]=(text,language,time.monotonic()-601)
         with patch('derecho.api.speak_text') as speak:
             response=self.client.post('/api/translation/speak',json={'speech_id':speech_id})
         self.assertEqual(response.status_code,404)
