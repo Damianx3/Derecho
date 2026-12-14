@@ -1,6 +1,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+import wave
 from unittest.mock import patch
 from subprocess import CompletedProcess, TimeoutExpired
 
@@ -8,6 +9,23 @@ from derecho.audio import devices, recorder
 
 
 class DeviceTests(unittest.TestCase):
+    def test_successful_safety_cap_keeps_valid_recording(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / 'recording.wav'
+            with wave.open(str(path), 'wb') as output:
+                output.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
+                output.writeframes(b'\x00\x00' * 160)
+            with patch.object(recorder, '_recording_process') as process, patch.object(recorder, '_recording_path', path):
+                process.poll.return_value = 0
+                self.assertEqual(recorder.stop_recording(), str(path))
+                process.send_signal.assert_not_called()
+
+    def test_failed_automatic_stop_does_not_accept_partial_audio(self):
+        with patch.object(recorder, '_recording_process') as process, patch.object(recorder, '_recording_path', Path('/tmp/unused.wav')):
+            process.poll.return_value = 1
+            with self.assertRaisesRegex(RuntimeError, 'ended before release'):
+                recorder.stop_recording()
+
     def test_expired_recording_can_be_replaced_with_bounded_capture(self):
         with TemporaryDirectory() as folder, \
                 patch.object(recorder, '_recording_process') as expired, \

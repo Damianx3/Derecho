@@ -1,78 +1,56 @@
-# DERECHO Testing Plan
+# Testing and evaluation
 
-## Speech Recognition
+Run the checks from the repository root:
 
-Evaluate Whisper recognition using:
+```sh
+python3 -m venv .venv-test
+. .venv-test/bin/activate
+python -m pip install -r backend/requirements-test.txt
+PYTHONPATH=backend python -m unittest discover -s backend/tests
+npm --prefix frontend test
+npm --prefix frontend run build
+bash -n start-derecho.sh
+```
 
-- English speech
-- Spanish speech
-- different speakers
-- different noise conditions
-- selected Spanglish examples
+The final local check passed 164 backend tests and 13 frontend tests. Tests use
+controlled model responses and simulated hardware commands so they can run
+without the Pi, installed model weights, or a physical speaker.
 
-Primary metric:
+## Automated coverage
 
-- Word Error Rate (WER)
+- Recording start/stop, the 60-second cap, cancellation, and device selection.
+- Whisper responses, live previews, and fallback handling.
+- Transcript review, translation requests, and separate speech playback.
+- Latest-turn Replay, language direction, localization, and readable API errors.
+- Topic decisions, retrieval, excerpt selection, citations, and unsupported input.
+- Audio cleanup, readiness, warmup, request conflicts, and recovery paths.
 
-## Translation
+The bilingual development question set is in
+`backend/evaluation/legal_questions.json`. It contains labeled evidence and
+out-of-scope questions. It supports repeatable retrieval and API checks:
 
-Evaluate translation using:
+```sh
+PYTHONPATH=backend python -m derecho.retrieval.audit
+PYTHONPATH=backend python -m derecho.retrieval.evaluate --method bm25 --deduplicate
+```
 
-- English to Spanish
-- Spanish to English
-- selected additional supported languages
+Labels identify expected evidence, so retrieval scores describe that question
+set rather than general legal accuracy. Re-run evaluation when the corpus or
+retrieval changes. See [retrieval](legal-retrieval.md) for optional methods.
 
-Measurements include:
+## Pi checks
 
-- automated translation metrics
-- bilingual human evaluation
-- latency
+After startup, check both modes using the actual microphone and speaker. Confirm
+English/Spanish turns, transcript review, Take Turn, latest-message Replay,
+volume, Cancel, scrolling, and a new session. Test the other configured
+translation languages with speakers who understand them. Confirm ordinary use
+with internet disconnected after setup.
 
-## Retrieval
+Compare recognition and translation against the spoken meaning. Check whether
+Rights excerpts answer the question and whether the displayed title and page
+match the source. Include unrelated questions and questions without sufficient
+evidence. Exercise longer sessions and interrupted requests.
 
-Evaluate:
-
-- keyword retrieval
-- semantic retrieval
-- hybrid retrieval
-
-Possible metrics:
-
-- Recall
-- Mean Reciprocal Rank
-
-## Grounded Responses
-
-Evaluate whether:
-
-- generated claims are supported by retrieved sources
-- citations point to relevant evidence
-- responses remain within the available evidence
-
-## Unsupported Questions
-
-Test questions that cannot be answered using the available knowledge base.
-
-The system should abstain rather than generate unsupported answers.
-
-## Performance
-
-Measure:
-
-- ASR latency
-- translation latency
-- retrieval latency
-- language-model latency
-- TTS latency
-- total end-to-end latency
-- RAM usage
-- CPU usage
-- device temperature
-
-## Privacy
-
-Verify:
-
-- normal operation works without internet access
-- inference does not require external network connections
-- conversations are not permanently stored
+Record performance with the procedure in [performance](translation-performance.md).
+Automated tests verify code behavior; physical audio and language quality also
+need these direct checks.

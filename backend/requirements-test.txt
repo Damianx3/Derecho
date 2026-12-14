@@ -1,0 +1,4 @@
+fastapi
+httpx
+rank-bm25
+numpy

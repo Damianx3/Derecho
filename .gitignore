@@ -17,9 +17,12 @@ env/
 # =========================
 .env
 .env.local
+.env.*
+.derecho-device.env
 
 # Keep example configuration
 !.env.example
+!.derecho-device.env.example
 
 # =========================
 # macOS / IDE
@@ -42,6 +45,8 @@ models/
 *.gguf
 *.onnx
 *.tflite
+*.litertlm
+*.safetensors
 
 # Large downloaded model binaries
 *.bin
@@ -74,3 +79,13 @@ credentials.json
 /transfer/
 /derecho-*.tar.gz
 /pi-baseline-review.tar.gz
+
+# Locally generated retrieval index
+*.npz
+
+# Local review notes and deployment backups
+/review/
+before-*/
+*.before-*
+
+.venv-test/

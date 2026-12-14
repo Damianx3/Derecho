@@ -1,4 +1,4 @@
-"""Shared language registry. New languages are selectable with an explicit testing label."""
+"""Shared language registry; testing metadata is independent of UI labels."""
 from pathlib import Path
 import os
 

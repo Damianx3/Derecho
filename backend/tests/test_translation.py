@@ -3,6 +3,7 @@ from pathlib import Path
 import io
 import json
 import struct
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -92,6 +93,53 @@ class RecognitionTests(unittest.TestCase):
                 self.assertIn(self.path.read_bytes(), request.data)
                 self.assertEqual(send.call_args.kwargs['timeout'], 90)
 
+    def test_server_transport_failure_uses_cli_for_final_transcript(self):
+        completed = subprocess.CompletedProcess([], 0, stdout="Hola mundo", stderr="")
+        with patch.object(whisper, "WHISPER_SERVER", "http://127.0.0.1:8080/inference"):
+            with patch.object(whisper.urllib.request, "urlopen", side_effect=urllib.error.URLError("offline")):
+                with patch.object(whisper.subprocess, "run", return_value=completed) as cli:
+                    with self.assertLogs(whisper.__name__, level="WARNING"):
+                        result = whisper.transcribe_audio(str(self.path), "es")
+        self.assertEqual(result, "Hola mundo")
+        command = cli.call_args.args[0]
+        self.assertEqual(command[command.index("-l") + 1], "es")
+
+    def test_invalid_server_response_uses_cli(self):
+        completed = subprocess.CompletedProcess([], 0, stdout="Hello", stderr="")
+        with patch.object(whisper, "WHISPER_SERVER", "http://127.0.0.1:8080/inference"):
+            with patch.object(whisper.urllib.request, "urlopen", return_value=io.BytesIO(b'{"text":null}')):
+                with patch.object(whisper.subprocess, "run", return_value=completed):
+                    with self.assertLogs(whisper.__name__, level="WARNING"):
+                        self.assertEqual(whisper.transcribe_audio(str(self.path), "en"), "Hello")
+
+    def test_empty_speech_does_not_trigger_duplicate_cli_inference(self):
+        with patch.object(whisper, "WHISPER_SERVER", "http://127.0.0.1:8080/inference"):
+            with patch.object(whisper.urllib.request, "urlopen", return_value=io.BytesIO(b'{"text":""}')):
+                with patch.object(whisper.subprocess, "run") as cli:
+                    with self.assertRaisesRegex(RuntimeError, "empty transcript"):
+                        whisper.transcribe_audio(str(self.path), "en")
+        cli.assert_not_called()
+
+    def test_silence_before_speech_does_not_disable_live_preview(self):
+        received = threading.Event()
+        calls = []
+        def recognize(wav, language):
+            calls.append(language)
+            if len(calls) == 1:
+                raise whisper.EmptyTranscriptError("Whisper returned an empty transcript")
+            received.set()
+            return "Hola mundo"
+        live = LiveTranscription(self.path, "es", interval=.01)
+        with patch("derecho.asr.live_transcription.transcribe_wav", side_effect=recognize):
+            live.start()
+            try:
+                self.assertTrue(received.wait(1))
+                self.assertEqual(live.finalize(), "Hola mundo")
+                self.assertEqual(live.status()["preview_warning"], "")
+            finally:
+                live.cancel()
+                live.thread.join(1)
+
 class TranslationTests(unittest.TestCase):
     def response(self, content, reason='stop'):
         return io.BytesIO(json.dumps({'choices':[{'message':{'content':content}, 'finish_reason':reason}]}).encode())
@@ -134,10 +182,10 @@ class VoiceCacheTests(unittest.TestCase):
                 writer.setnchannels(1); writer.setsampwidth(2); writer.setframerate(22050)
                 writer.writeframes(b'\x01\x00')
         voices = OrderedDict()
-        for model in ['en','es','en','fr']:
+        for model in ['en','es','en','fr','pt','de','extra']:
             synthesize(voices,Voice,model,'Hello',self.output)
-        self.assertEqual(loaded,['en','es','fr'])
-        self.assertEqual(list(voices),['en','fr'])
+        self.assertEqual(loaded,['en','es','fr','pt','de','extra'])
+        self.assertEqual(list(voices),['en','fr','pt','de','extra'])
         with wave.open(self.output,'rb') as reader: self.assertEqual(reader.getnframes(),1)
 
     def test_legacy_piper_api_supported(self):
@@ -156,5 +204,21 @@ class VoiceCacheTests(unittest.TestCase):
                 piper.generate_speech('Hola',Path('spanish.onnx'))
                 run.assert_called_once()
                 self.assertEqual(run.call_args.kwargs['input'],'Hola')
+
+class PersistentWorkerRecoveryTests(unittest.TestCase):
+    def test_failed_worker_disables_it_and_retries_same_text_with_cli(self):
+        from unittest.mock import Mock
+        worker = Mock()
+        worker.stdin.write.side_effect = BrokenPipeError()
+        with patch.object(piper, 'PERSISTENT_PIPER', True), \
+                patch.object(piper, '_worker_unavailable', False), \
+                patch.object(piper, '_worker', worker), \
+                patch.object(piper, 'close_worker') as close, \
+                patch.object(piper.subprocess, 'run') as run:
+            piper.generate_speech('Do not sign', Path('english.onnx'))
+            close.assert_called_once()
+            run.assert_called_once()
+            self.assertEqual(run.call_args.kwargs['input'], 'Do not sign')
+            self.assertTrue(piper._worker_unavailable)
 
 if __name__ == '__main__': unittest.main()
