@@ -1,3 +1,4 @@
+import os
 import io
 import sys
 from array import array
@@ -82,4 +83,86 @@ class AudioTests(unittest.TestCase):
         self.assertTrue(get_language('French')['testing'])
         with self.assertRaises(ValueError): get_language('Unknown')
 
+    def test_legal_speech_preserves_translation_replay_and_cleans_temporary_wav(self):
+        voice = Path(self.directory.name) / "voice.onnx"
+        voice.touch()
+        Path(str(voice) + ".json").touch()
+        before = self.original.read_bytes()
+        outputs = []
+        def generate(text, model, output):
+            outputs.append(output)
+            output.write_bytes(before)
+        with patch.object(audio, "VOICE_DIR", voice.parent):
+            with patch.object(audio, "get_language", return_value={"voice": voice.name}):
+                with patch.object(audio, "OUTPUT_FILE", self.original), patch.object(audio, "_has_audio", True):
+                    with patch.object(audio, "generate_speech", side_effect=generate):
+                        with patch.object(audio.subprocess, "run") as playback:
+                            audio.speak_text("Legal response", "English", keep_for_replay=False)
+                    self.assertTrue(audio.audio_state()["has_audio"])
+        self.assertEqual(self.original.read_bytes(), before)
+        self.assertFalse(outputs[0].exists())
+        self.assertEqual(playback.call_args.args[0][:3],
+                         ["aplay", "-D", "plughw:CARD=UACDemoV10,DEV=0"])
+
+    def test_failed_legal_synthesis_preserves_saved_translation(self):
+        voice = Path(self.directory.name) / "voice.onnx"
+        voice.touch()
+        Path(str(voice) + ".json").touch()
+        before = self.original.read_bytes()
+        with patch.object(audio, "VOICE_DIR", voice.parent):
+            with patch.object(audio, "get_language", return_value={"voice": voice.name}):
+                with patch.object(audio, "OUTPUT_FILE", self.original), patch.object(audio, "_has_audio", True):
+                    with patch.object(audio, "generate_speech", side_effect=RuntimeError("synthesis failed")):
+                        with self.assertRaises(RuntimeError):
+                            audio.speak_text("Legal response", "English", keep_for_replay=False)
+                    self.assertTrue(audio.audio_state()["has_audio"])
+        self.assertFalse(audio._playback_lock.locked())
+        self.assertEqual(self.original.read_bytes(), before)
+
 if __name__ == '__main__': unittest.main()
+
+
+class ScalingOptimizationTests(unittest.TestCase):
+    def test_vectorized_scaling_matches_python_for_every_pcm_value(self):
+        if audio.np is None:
+            self.skipTest('NumPy is optional')
+        frames = array('h', range(-32768, 32768)).tobytes()
+        for volume in (0, 1, 33, 50, 80, 99, 100):
+            fast = audio.scale_frames(frames, volume)
+            with patch.object(audio, 'np', None):
+                reference = audio.scale_frames(frames, volume)
+            self.assertEqual(fast, reference)
+
+    def test_muted_legal_speech_skips_model_work_but_translation_is_preserved(self):
+        audio.set_volume(80, True)
+        try:
+            with patch.object(audio, 'generate_speech') as synthesize:
+                audio.speak_text('Legal answer', 'English', keep_for_replay=False)
+                synthesize.assert_not_called()
+        finally:
+            audio.set_volume(80, False)
+
+
+class BluetoothLeadInTests(unittest.TestCase):
+    setUp = AudioTests.setUp
+    def test_routed_playback_preserves_every_speech_sample_and_adds_padding(self):
+        before = self.original.read_bytes()
+        audio.set_volume(100, False)
+        def playback(command, **kwargs):
+            self.assertEqual(command[:3], ['aplay', '-D', 'pipewire'])
+            with wave.open(command[3], 'rb') as reader:
+                frames = reader.readframes(reader.getnframes())
+                lead = 22050 * 2
+                self.assertEqual(frames[:lead], bytes(lead))
+                self.assertEqual(frames[lead:lead+len(self.frames)], self.frames)
+                self.assertEqual(frames[lead+len(self.frames):], bytes(22050//4*2))
+        with patch.object(audio, 'resolve_device', return_value='pipewire'), patch.dict(os.environ, {'DERECHO_AUDIO_LEAD_MS':'1000'}):
+            with patch.object(audio.subprocess, 'run', side_effect=playback):
+                audio._play_audio(self.original)
+        self.assertEqual(self.original.read_bytes(), before)
+
+    def test_invalid_padding_setting_does_not_break_playback(self):
+        with patch.object(audio, 'resolve_device', return_value='pipewire'), patch.dict(os.environ, {'DERECHO_AUDIO_LEAD_MS':'bad'}):
+            with patch.object(audio.subprocess, 'run') as launch:
+                audio._play_audio(self.original)
+                launch.assert_called_once()

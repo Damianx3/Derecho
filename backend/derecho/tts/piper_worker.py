@@ -1,4 +1,4 @@
-"""Run inside the existing Piper virtualenv; reuse up to two loaded voices."""
+"""Run inside the existing Piper virtualenv; retain the five interface voices."""
 from collections import OrderedDict
 from contextlib import redirect_stdout
 import json
@@ -9,7 +9,7 @@ def synthesize(voices, voice_class, model, text, output):
     if model in voices:
         voice = voices.pop(model)
     else:
-        if len(voices) >= 2:
+        if len(voices) >= 5:
             voices.popitem(last=False)
         voice = voice_class.load(model)
     voices[model] = voice

@@ -65,15 +65,19 @@ def stop_recording() -> str:
 
     process, path = _recording_process, _recording_path
     try:
-        if process.poll() is not None:
+        status = process.poll()
+        if status is None:
+            process.send_signal(signal.SIGINT)
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+                raise RuntimeError('Microphone recording did not stop in time.')
+        elif status != 0:
             raise RuntimeError('Microphone recording ended before release.')
-        process.send_signal(signal.SIGINT)
-        try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
-            raise RuntimeError('Microphone recording did not stop in time.')
+        # arecord exits successfully when the 60-second safety cap is reached.
+        # Validate that WAV exactly as we do for a manually stopped recording.
         try:
             with wave.open(str(path), 'rb') as recording:
                 if recording.readframes(1):

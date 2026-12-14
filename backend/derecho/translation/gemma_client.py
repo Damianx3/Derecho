@@ -1,10 +1,19 @@
 import json
+import socket
+from derecho.request_control import service_call
 import urllib.request
 import urllib.error
 
 
 GEMMA_URL = "http://127.0.0.1:9379/v1/chat/completions"
 MODEL_NAME = "gemma4-e2b"
+
+
+class GemmaError(RuntimeError):
+    def __init__(self, code, message, status_code=None):
+        super().__init__(message)
+        self.code = code
+        self.status_code = status_code
 
 
 def translate_text(
@@ -21,61 +30,49 @@ def translate_text(
         "Return only the translation, with no explanation or added information."
     )
 
-    payload = {
-        "model": MODEL_NAME,
-        "messages": [
-            {
-                "role": "system",
-                "content": system_prompt,
-            },
-            {
-                "role": "user",
-                "content": text,
-            },
-        ],
-    }
+    return complete_chat([
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": text},
+    ])
 
-    # Convert the Python dictionary into JSON bytes for HTTP.
-    data = json.dumps(payload).encode("utf-8")
 
-    # Create the HTTP POST request.
+def complete_chat(messages, timeout=60, max_tokens=None):
+    return service_call('gemma', lambda: _complete_chat(messages, timeout, max_tokens))
+
+
+def _complete_chat(messages, timeout=60, max_tokens=None):
+    """Request text from the existing local Gemma server."""
+    payload = {"model": MODEL_NAME, "messages": messages}
+    if max_tokens is not None:
+        payload["max_tokens"] = max_tokens
     request = urllib.request.Request(
-        GEMMA_URL,
-        data=data,
-        headers={
-            "Content-Type": "application/json",
-        },
-        method="POST",
+        GEMMA_URL, data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"}, method="POST",
     )
-
     try:
-        # Send the request to the local Gemma server.
-        with urllib.request.urlopen(request, timeout=60) as response:
-            response_body = response.read().decode("utf-8")
-
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            result = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as error:
-        error_body = error.read().decode("utf-8")
-        raise RuntimeError(
-            f"Gemma returned HTTP {error.code}: {error_body}"
-        ) from error
-
+        raise GemmaError("http_error", f"Gemma returned HTTP {error.code}", error.code) from error
+    except (TimeoutError, socket.timeout) as error:
+        raise GemmaError("timeout", "The local Gemma service took too long to respond") from error
     except urllib.error.URLError as error:
-        raise RuntimeError(
-            f"Could not connect to Gemma at {GEMMA_URL}: {error}"
-        ) from error
-
-    result = json.loads(response_body)
+        if isinstance(error.reason, (TimeoutError, socket.timeout)):
+            raise GemmaError("timeout", "The local Gemma service took too long to respond") from error
+        raise GemmaError("connection_error", "Could not connect to the local Gemma service") from error
+    except ValueError as error:
+        raise GemmaError("invalid_json", "Gemma returned invalid JSON") from error
 
     try:
         choice = result["choices"][0]
-        translation = choice["message"]["content"]
+        content = choice["message"]["content"]
         if choice.get("finish_reason") == "length":
-            raise RuntimeError("Translation was cut short; please use a shorter sentence")
-        if not isinstance(translation, str) or not translation.strip():
-            raise RuntimeError("Gemma returned an empty translation")
+            raise GemmaError("truncated_response", "Gemma response was cut short")
+        if not isinstance(content, str) or not content.strip():
+            raise GemmaError("empty_response", "Gemma returned an empty response")
     except (KeyError, IndexError, TypeError) as error:
-        raise RuntimeError("Gemma returned an invalid translation response") from error
-    return translation.strip()
+        raise GemmaError("invalid_response", "Gemma returned an invalid response") from error
+    return content.strip()
 
 
 if __name__ == "__main__":

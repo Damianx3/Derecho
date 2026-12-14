@@ -4,8 +4,10 @@ import hashlib
 import io
 import threading
 import wave
+import time
+from derecho.request_control import checkpoint
 
-from derecho.asr.whisper_client import transcribe_audio, transcribe_wav
+from derecho.asr.whisper_client import EmptyTranscriptError, transcribe_audio, transcribe_wav
 
 def snapshot_wav(path):
     # arecord finalizes its header on stop. Rebuild a valid header for the bytes
@@ -55,6 +57,9 @@ class LiveTranscription:
                 text = transcribe_wav(wav, self.language_code)
                 with self.lock:
                     self.preview, self.fingerprint, self.warning = text, fingerprint, ""
+            except EmptyTranscriptError:
+                # A pause before speech should leave previews running.
+                continue
             except Exception:
                 with self.lock:
                     self.warning = "Live preview unavailable; transcription will finish after release."
@@ -63,7 +68,10 @@ class LiveTranscription:
     def finalize(self):
         self.stop_event.set()
         if self.thread.ident is not None:
-            self.thread.join(timeout=95)
+            deadline = time.monotonic() + 95
+            while self.thread.is_alive() and time.monotonic() < deadline:
+                checkpoint()
+                self.thread.join(timeout=.1)
             if self.thread.is_alive():
                 raise RuntimeError("Live transcription did not finish in time")
         _, fingerprint, _ = snapshot_wav(self.path)
