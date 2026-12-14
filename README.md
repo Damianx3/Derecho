@@ -26,6 +26,24 @@ Whisper Small was used for the final Pi trials. Configure its installed path in
 `.derecho-device.env`; without an override, the launcher retains its Tiny default.
 Models and voice files are not included in Git.
 
+## How it works
+
+**Translation:** microphone → Whisper transcript → user review → Gemma
+translation → Piper speech and on-screen text.
+
+**Know Your Rights:** question → topic check → BM25 document search → focused
+source excerpt and citation. Spoken questions use Whisper first; Piper can read
+the result aloud. The documents are stored locally as PDFs and JSON files.
+
+| Component | Technology |
+| --- | --- |
+| Touchscreen interface | React and Vite |
+| Application backend | Python, FastAPI, and Uvicorn |
+| Speech recognition | Whisper Small through whisper.cpp |
+| Translation and topic classification | Gemma 4 E2B through LiteRT-LM |
+| Speech output | Piper |
+| Default document search | BM25 using `rank-bm25` |
+
 ## Run on a configured Pi
 
 ```sh
@@ -77,3 +95,12 @@ Start with the [architecture](docs/architecture.md),
 [system walkthrough](docs/system-walkthrough.md), and
 [testing guide](docs/testing-plan.md). Follow [CONTRIBUTING.md](CONTRIBUTING.md)
 for branches, pull requests, and team review before merging.
+
+## Team
+
+| Member | Primary responsibility |
+| --- | --- |
+| Damian | Hardware and system integration |
+| Antonio | Speech recognition and translation |
+| Jose | Document collection and retrieval |
+| Alberto | Touchscreen interface |
