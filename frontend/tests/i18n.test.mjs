@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { STRINGS, UI_LOCALES, translate, translateError } from '../src/i18n.mjs';
+import { STRINGS, UI_LOCALES, LEGAL_LANGUAGE_CODES, translate, translateError } from '../src/i18n.mjs';
 
 test('every interface language covers all strings and preserves placeholders', () => {
   const keys = Object.keys(STRINGS.English).sort();
@@ -22,4 +22,14 @@ test('labels and errors switch language and interpolate speaker numbers', () => 
 });
 test('unknown locales use English without breaking text interpolation', () => {
   assert.equal(translate('Unknown','speaker',{n:1}), 'Speaker 1');
+});
+
+test('Legal Rights inherits only the supported home-screen languages', () => {
+  assert.deepEqual(LEGAL_LANGUAGE_CODES, { English: 'en', Spanish: 'es' });
+  for (const language of ['French', 'Portuguese', 'German', 'Unknown']) {
+    assert.equal(LEGAL_LANGUAGE_CODES[language], undefined);
+  }
+  for (const locale of UI_LOCALES) {
+    assert.ok(translate(locale.name, 'legalLanguageAvailability').trim());
+  }
 });
